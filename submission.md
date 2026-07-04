@@ -2,7 +2,13 @@
 
 ## AI Usage
 
-*(This section is finalized in Milestone 4, after all bugs are fixed — see bottom of the investigation for the final version. Draft notes kept during work below.)*
+I used an AI assistant throughout this project as a navigation and explanation tool, not as a bug-finder. Concretely, across the four milestones:
+
+**Codebase orientation (Milestone 1).** Before opening any issue, I had the assistant read through `models.py` and each `services/*.py` file and explain, module by module, what each function was responsible for and what it returned — this is what let me write the codebase map quickly and accurately rather than just listing filenames. I also asked it to trace the "add song to playlist -> notification" call chain end-to-end (route -> service -> `create_notification`) before I started on any bug, which is what let me recognize, once I got to Issue #4, that `rate_song()` was missing an analogous step rather than having to work that out from scratch under time pressure.
+
+**Investigation (Milestone 3).** For each bug, I read the relevant function myself first and formed a hypothesis, then used the assistant in a narrow way: asking it to explain what `datetime.weekday()` returns for each day (to double check my read of the Issue #1 condition), asking it to compare the `add_to_playlist()` and `rate_song()` code blocks side by side and describe the structural difference (to make sure I wasn't missing a subtler difference between the two functions before concluding the notify step was simply absent), and — for Issue #3 — asking it to explain the difference in deduplication behavior between SQLAlchemy's legacy `Query.all()` and 2.0-style `select()`/`scalars()`, after I had already observed that discrepancy myself by running both query styles and getting different result counts. In every case the AI was explaining behavior I had already located and reproduced, not telling me where the bug was.
+
+**Where I verified or overrode the AI.** For Issue #3 specifically, my first pass at reproducing the bug via the documented approach (search a multi-tagged song, count results) found *no* duplication at all through `search_songs()` or the `/songs/search` route — which could easily have been read as "there's no bug here, move to a different issue." Rather than trust that read (or an AI's plausible-sounding explanation of why), I verified it myself by compiling the actual SQL, running it directly against the session (bypassing ORM entity loading) to confirm the underlying query really does produce 3 raw rows for a 3-tag song, and then testing the *same* query through both the legacy `Query` API and the 2.0 `select()`/`scalars()` API to see that the discrepancy was specifically an ORM-loading-path artifact, not a sign the bug didn't exist. I only asked the AI to explain that specific SQLAlchemy behavior after I'd already found and confirmed it experimentally — the AI's explanation matched what I'd already verified, but I wouldn't have trusted an AI's word alone on "this bug doesn't really exist," which is exactly the kind of claim the project brief warns is unreliable without having read the code yourself first.
 
 ## Codebase Map
 
@@ -98,3 +104,18 @@ This "check song.shared_by != actor, then create_notification(...)" pattern is t
 
 **AI disclosure for this issue specifically:** I asked an AI assistant to explain the difference in dedup behavior between SQLAlchemy's legacy `Query.all()` and 2.0-style `select()` + `session.scalars()`/`.unique()`, after I had already observed the discrepancy myself (1 vs. 3 results for the identical SQL) and wanted to confirm my understanding of *why*, not to find the bug for me — I'd already located the join and reproduced the raw 3-row result before asking. The explanation matched what I verified directly by running both query styles side by side.
 
+## Summary
+
+All 5 of the 5 listed issues were fixed, each on its own commit on `bugfix/mixtape`, with a full root cause analysis entry above:
+
+| # | Title | Fix commit | Status |
+|---|-------|-----------|--------|
+| 1 | Listening streak keeps resetting (Sunday boundary) | `fix: remove incorrect Sunday exclusion from streak increment logic` | Required — fixed |
+| 5 | Last song in a playlist never shows up | `fix: stop dropping the last song from playlist song lists` | Required — fixed |
+| 4 | No notification when a song is rated | `fix: notify song sharer when their song is rated` | Required — fixed |
+| 2 | Friends Listening Now shows people from yesterday | `fix: shrink Friends Listening Now window from 24h to 30min` | Stretch — fixed |
+| 3 | Same song shows up twice in search | `fix: add missing .distinct() to song search query` | Stretch — fixed |
+
+**Regression tests** (stretch): `tests/test_feed.py` and `tests/test_notifications.py` were added, covering Issues #2 and #4 respectively (the two service files — `feed_service.py` and `notification_service.py` — that had no test coverage at all in the starter repo). Both were verified to fail against the pre-fix code and pass against the fix (see the `test:` commit message for details). `tests/test_streaks.py`, `tests/test_search.py`, and `tests/test_playlists.py` were pre-written in the starter repo and already served as regression tests for Issues #1, #3, and #5.
+
+All 17 tests pass on the final state of the branch (`pytest tests/`).
